@@ -1,0 +1,556 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aviation Accident SVD-LSI Research Portal</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">SVD</div>
+        <div>
+          <h1>Aviation Accident SVD-LSI Portal</h1>
+          <p class="brand-sub">Latent Semantic Indexing &amp; Raw PDF Corpus Workbench</p>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" role="tablist" aria-label="Main navigation">
+        <button class="nav-tab active" data-tab="search" role="tab" aria-selected="true">Search Query</button>
+        <button class="nav-tab" data-tab="pdfs" role="tab" aria-selected="false">PDF Database</button>
+        <button class="nav-tab" data-tab="svd" role="tab" aria-selected="false">SVD Diagnostics</button>
+        <button class="nav-tab" data-tab="eval" role="tab" aria-selected="false">Evaluation Lab</button>
+      </nav>
+
+      <div class="status-area">
+        <span id="engine-status-pill" class="status-pill loading">Loading index...</span>
+        <button id="header-rebuild-btn" class="btn btn-warning btn-sm hidden" type="button">Rebuild Index</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Global Rebuild Progress Banner -->
+    <div id="global-banner" class="banner hidden"></div>
+
+    <!-- ================================================================ -->
+    <!-- TAB 1: SEARCH QUERY                                              -->
+    <!-- ================================================================ -->
+    <section id="tab-search" class="tab-panel active">
+      <div class="card search-card">
+        <form id="search-form" class="search-form">
+          <div class="search-input-row">
+            <input
+              id="search-query"
+              type="text"
+              class="search-input"
+              placeholder="Search aviation accident narratives (e.g., powerplant failure, windshear on final approach)..."
+              value="powerplant failure"
+              autocomplete="off"
+              required
+            />
+            <button id="search-submit-btn" type="submit" class="btn btn-primary">Search</button>
+          </div>
+
+          <div class="sample-queries">
+            <span class="sample-label">Sample queries:</span>
+            <button type="button" class="chip" data-sample="powerplant failure">powerplant failure</button>
+            <button type="button" class="chip" data-sample="windshear on final approach">windshear on final approach</button>
+            <button type="button" class="chip" data-sample="plane skidded off pavement">plane skidded off pavement</button>
+            <button type="button" class="chip" data-sample="controlled flight into terrain">controlled flight into terrain</button>
+            <button type="button" class="chip" data-sample="bird strike engine ingestion">bird strike engine ingestion</button>
+          </div>
+
+          <div class="controls-grid">
+            <div class="control-group control-k">
+              <label for="search-k-range">Latent Dimension <span class="mono">k</span>: <strong id="search-k-val" class="mono">150</strong></label>
+              <div class="range-pair">
+                <input id="search-k-range" type="range" min="1" max="500" value="150" />
+                <input id="search-k-num" type="number" min="1" max="1697" value="150" class="input-sm mono" />
+              </div>
+            </div>
+
+            <div class="control-group">
+              <label for="search-mode">Retrieval Mode</label>
+              <select id="search-mode" class="select">
+                <option value="both" selected>Both (VSM vs SVD-LSI)</option>
+                <option value="lsi">SVD-LSI Only</option>
+                <option value="vsm">VSM Baseline Only</option>
+              </select>
+            </div>
+
+            <div class="control-group">
+              <label for="search-top-n">Top-N Results</label>
+              <select id="search-top-n" class="select">
+                <option value="5">Top 5</option>
+                <option value="10" selected>Top 10</option>
+                <option value="15">Top 15</option>
+                <option value="20">Top 20</option>
+              </select>
+            </div>
+
+            <div class="control-group">
+              <label for="search-category">Category Filter</label>
+              <select id="search-category" class="select">
+                <option value="ALL">All Categories</option>
+              </select>
+            </div>
+
+            <div class="control-group">
+              <label for="search-year">Year Filter</label>
+              <select id="search-year" class="select">
+                <option value="ALL">All Years</option>
+              </select>
+            </div>
+          </div>
+        </form>
+      </div>
+
+      <div id="search-empty-state" class="card empty-state">
+        <h3>Ready to explore semantic similarity</h3>
+        <p>Run a query above to inspect side-by-side VSM vs. SVD-LSI rankings, similarity charts, 2D latent space projection, extracted PDF images, and inline PDF report previews.</p>
+      </div>
+
+      <div id="search-results-container" class="hidden">
+        <!-- Query Preprocessing & OOV Inspector -->
+        <div id="query-inspector" class="card inspector-card"></div>
+
+        <!-- KPI Summary Strip -->
+        <div id="search-kpis" class="kpi-grid"></div>
+
+        <!-- Charts Row -->
+        <div class="charts-grid">
+          <div class="card chart-card">
+            <div class="card-header">
+              <div>
+                <h3>VSM vs. SVD-LSI Similarity Scores</h3>
+                <p class="card-sub">Cosine similarity across top retrieved documents</p>
+              </div>
+              <button id="dl-score-comp-png" class="btn btn-ghost btn-xs" type="button">PNG (200 DPI)</button>
+            </div>
+            <div id="chart-score-comparison" class="chart-host"></div>
+          </div>
+
+          <div class="card chart-card">
+            <div class="card-header">
+              <div>
+                <h3>Score Sensitivity vs. Dimension <span class="mono">k</span></h3>
+                <p class="card-sub">Trajectory of top-5 documents across rank truncations</p>
+              </div>
+              <button id="dl-score-k-png" class="btn btn-ghost btn-xs" type="button">PNG (200 DPI)</button>
+            </div>
+            <div id="chart-score-vs-k" class="chart-host"></div>
+          </div>
+
+          <div class="card chart-card chart-card-wide">
+            <div class="card-header">
+              <div>
+                <h3>2D Latent Space Projection (<span class="mono">q&#770;</span> &amp; Documents in <span class="mono">V<sub>k</sub></span>)</h3>
+                <p class="card-sub">Normalized leading singular axes — click any point to preview its PDF report</p>
+              </div>
+              <div class="btn-group">
+                <button class="btn btn-ghost btn-xs axis-btn active" data-axes="c1,c2" type="button">Axis 1 vs 2</button>
+                <button class="btn btn-ghost btn-xs axis-btn" data-axes="c2,c3" type="button">Axis 2 vs 3</button>
+              </div>
+            </div>
+            <div id="chart-latent-space" class="chart-host"></div>
+          </div>
+        </div>
+
+        <!-- Results Toolbar -->
+        <div class="results-toolbar">
+          <div class="btn-group">
+            <button id="view-cards-btn" class="btn btn-secondary btn-sm active" type="button">Rich Cards &amp; Images</button>
+            <button id="view-table-btn" class="btn btn-secondary btn-sm" type="button">VSM vs. LSI Side-by-Side Table</button>
+          </div>
+          <div class="export-bar">
+            <span class="export-label">Export for paper:</span>
+            <button class="btn btn-ghost btn-sm search-export-btn" data-fmt="tex" type="button">LaTeX (.tex)</button>
+            <button class="btn btn-ghost btn-sm search-export-btn" data-fmt="md" type="button">Markdown (.md)</button>
+            <button class="btn btn-ghost btn-sm search-export-btn" data-fmt="csv" type="button">CSV (.csv)</button>
+          </div>
+        </div>
+
+        <!-- Result Cards -->
+        <div id="search-cards-list" class="results-list"></div>
+
+        <!-- Side-by-side Table -->
+        <div id="search-comparison-table-wrap" class="card hidden">
+          <div class="table-scroll">
+            <table class="data-table" id="search-comparison-table">
+              <thead>
+                <tr>
+                  <th>Rank</th>
+                  <th>VSM Doc ID</th>
+                  <th>VSM Cat</th>
+                  <th>VSM Score</th>
+                  <th>LSI Doc ID</th>
+                  <th>LSI Cat</th>
+                  <th>LSI Score</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- TAB 2: RAW PDF DATABASE & UPLOAD                                 -->
+    <!-- ================================================================ -->
+    <section id="tab-pdfs" class="tab-panel">
+      <div id="pdf-stats-grid" class="kpi-grid"></div>
+
+      <!-- Rebuild Index Callout -->
+      <div id="pdf-rebuild-card" class="card rebuild-card">
+        <div>
+          <h3>SVD Index Synchronization</h3>
+          <p id="pdf-rebuild-desc" class="card-sub">
+            Uploaded or deleted PDFs are stored immediately in the raw PDF database. Rebuild the TF-IDF &amp; SVD index to include new reports in search queries.
+          </p>
+        </div>
+        <div class="rebuild-actions">
+          <button id="rebuild-index-btn" class="btn btn-primary" type="button">Re-ingest &amp; Rebuild SVD Index</button>
+        </div>
+      </div>
+
+      <!-- Upload Card -->
+      <div class="card upload-card">
+        <div class="card-header">
+          <div>
+            <h3>Upload Raw PDF Reports</h3>
+            <p class="card-sub">Single or batch upload into <span class="mono">data/raw/&lt;year&gt;/</span> with automatic metadata &amp; text extraction</p>
+          </div>
+        </div>
+
+        <form id="pdf-upload-form">
+          <div class="upload-controls">
+            <div class="control-group">
+              <label for="upload-year">Incident Year Folder</label>
+              <input id="upload-year" type="number" min="1950" max="2035" value="2026" class="input-sm mono" required />
+            </div>
+            <div class="control-group">
+              <label for="upload-category">Ground-Truth Category</label>
+              <select id="upload-category" class="select">
+                <option value="AUTO" selected>Auto-infer (Heuristic Keywords)</option>
+                <option value="ENGINE">ENGINE</option>
+                <option value="RUNWAY">RUNWAY</option>
+                <option value="WEATHER">WEATHER</option>
+                <option value="CFIT">CFIT</option>
+                <option value="UNLABELED">UNLABELED</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="upload-dropzone" class="dropzone" tabindex="0">
+            <input id="upload-file-input" type="file" accept=".pdf,application/pdf" multiple class="hidden" />
+            <div class="dropzone-content">
+              <strong>Drop PDF files here</strong> or <span class="link-like">browse from your computer</span>
+              <p class="card-sub">Supports multi-file upload. Scanned PDFs without a text layer will be flagged automatically.</p>
+            </div>
+          </div>
+
+          <div id="upload-selected-files" class="selected-files hidden"></div>
+
+          <div class="upload-submit-row">
+            <button id="upload-submit-btn" type="submit" class="btn btn-primary" disabled>Upload PDF(s)</button>
+            <button id="upload-clear-btn" type="button" class="btn btn-ghost hidden">Clear Selection</button>
+          </div>
+        </form>
+
+        <div id="upload-report" class="upload-report hidden"></div>
+      </div>
+
+      <!-- PDF Database Browser -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3>Raw PDF Library (SQLite Metadata Store)</h3>
+            <p class="card-sub">Browse, filter, preview, download, edit categories, or delete raw PDFs</p>
+          </div>
+          <button id="pdf-refresh-btn" class="btn btn-ghost btn-sm" type="button">Refresh</button>
+        </div>
+
+        <div class="filter-bar">
+          <input id="pdf-filter-q" type="text" class="input" placeholder="Search doc_id, filename, aircraft, narrative..." />
+          <select id="pdf-filter-year" class="select">
+            <option value="ALL">All Years</option>
+          </select>
+          <select id="pdf-filter-category" class="select">
+            <option value="ALL">All Categories</option>
+            <option value="ENGINE">ENGINE</option>
+            <option value="RUNWAY">RUNWAY</option>
+            <option value="WEATHER">WEATHER</option>
+            <option value="CFIT">CFIT</option>
+            <option value="UNLABELED">UNLABELED</option>
+          </select>
+          <select id="pdf-filter-status" class="select">
+            <option value="ALL">All Statuses</option>
+            <option value="indexed">Indexed</option>
+            <option value="pending_index">Pending Index</option>
+            <option value="not_indexed">Not Indexed</option>
+            <option value="too_short">Too Short / Scanned</option>
+          </select>
+        </div>
+
+        <div class="table-scroll">
+          <table class="data-table" id="pdf-table">
+            <thead>
+              <tr>
+                <th>Document &amp; File</th>
+                <th>Year</th>
+                <th>Category</th>
+                <th>Words / Size</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+
+        <div class="pagination-bar">
+          <span id="pdf-page-info" class="card-sub"></span>
+          <div class="btn-group">
+            <button id="pdf-prev-btn" class="btn btn-ghost btn-sm" type="button">Previous</button>
+            <button id="pdf-next-btn" class="btn btn-ghost btn-sm" type="button">Next</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- TAB 3: SVD DIAGNOSTICS                                           -->
+    <!-- ================================================================ -->
+    <section id="tab-svd" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3>Singular Value Decomposition (<span class="mono">A = U &Sigma; V<sup>T</sup></span>) Inspector</h3>
+            <p class="card-sub">Explore Eckart-Young-Mirsky rank-<span class="mono">k</span> truncation, retained singular energy, Frobenius error, and numerical orthogonality</p>
+          </div>
+          <div class="range-pair">
+            <label for="svd-k-range" class="mono">k = <strong id="svd-k-val">150</strong></label>
+            <input id="svd-k-range" type="range" min="1" max="500" value="150" />
+            <input id="svd-k-num" type="number" min="1" max="1697" value="150" class="input-sm mono" />
+          </div>
+        </div>
+        <div id="svd-kpis" class="kpi-grid"></div>
+      </div>
+
+      <div class="charts-grid two-col">
+        <div class="card chart-card">
+          <div class="card-header">
+            <div>
+              <h3>Scree Plot (<span class="mono">&sigma;<sub>i</sub></span>)</h3>
+              <p class="card-sub">Singular value decay across principal dimensions</p>
+            </div>
+            <button id="dl-scree-png" class="btn btn-ghost btn-xs" type="button">PNG (200 DPI)</button>
+          </div>
+          <div id="chart-svd-scree" class="chart-host"></div>
+        </div>
+
+        <div class="card chart-card">
+          <div class="card-header">
+            <div>
+              <h3>Cumulative Singular Energy (%)</h3>
+              <p class="card-sub">Proportion of squared singular spectrum retained at rank <span class="mono">k</span></p>
+            </div>
+            <button id="dl-energy-png" class="btn btn-ghost btn-xs" type="button">PNG (200 DPI)</button>
+          </div>
+          <div id="chart-svd-energy" class="chart-host"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3>Top Latent Semantic Concepts (Left Singular Vectors <span class="mono">U</span>)</h3>
+            <p class="card-sub">Dominant positive and negative term loadings for the leading singular axes</p>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table" id="svd-concepts-table">
+            <thead>
+              <tr>
+                <th>Axis</th>
+                <th>&sigma;<sub>i</sub></th>
+                <th>Energy Share</th>
+                <th>Top Positive Loading Terms</th>
+                <th>Top Negative Loading Terms</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- TAB 4: EVALUATION LAB                                            -->
+    <!-- ================================================================ -->
+    <section id="tab-eval" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3>Benchmark Evaluation &amp; <span class="mono">k</span>-Sensitivity Lab</h3>
+            <p class="card-sub">Evaluate VSM vs. SVD-LSI using <span class="mono">data/eval/queries.json</span> (<span class="mono">P@N</span>, <span class="mono">MAP</span>, <span class="mono">MRR</span>) and export paper-ready tables</p>
+          </div>
+        </div>
+
+        <form id="eval-form" class="eval-form">
+          <div class="controls-grid">
+            <div class="control-group control-k">
+              <label for="eval-ks">k-Sweep Values (comma-separated)</label>
+              <input id="eval-ks" type="text" class="input mono" value="4, 10, 25, 50, 100, 150, 200, 300, 500" />
+            </div>
+            <div class="control-group">
+              <label for="eval-top-n">P@N Cutoff</label>
+              <input id="eval-top-n" type="number" min="1" max="50" value="5" class="input-sm mono" />
+            </div>
+            <div class="control-group">
+              <label for="eval-category">Target Category</label>
+              <select id="eval-category" class="select">
+                <option value="ALL">All Categories</option>
+                <option value="ENGINE">ENGINE</option>
+                <option value="RUNWAY">RUNWAY</option>
+                <option value="WEATHER">WEATHER</option>
+                <option value="CFIT">CFIT</option>
+              </select>
+            </div>
+            <div class="control-group">
+              <label for="eval-limit">Query Limit</label>
+              <select id="eval-limit" class="select">
+                <option value="20" selected>First 20 queries (Fast)</option>
+                <option value="50">First 50 queries</option>
+                <option value="0">All benchmark queries (100)</option>
+              </select>
+            </div>
+          </div>
+
+          <details class="custom-queries-box">
+            <summary>Optional: Use custom test queries instead of queries.json</summary>
+            <textarea
+              id="eval-custom-queries"
+              rows="4"
+              class="textarea mono"
+              placeholder="One per line: query | TARGET_CATEGORY&#10;e.g.&#10;powerplant failure | ENGINE&#10;microburst during landing | WEATHER"
+            ></textarea>
+          </details>
+
+          <div class="eval-actions">
+            <button id="eval-run-btn" type="submit" class="btn btn-primary">Run Evaluation</button>
+            <span id="eval-status-text" class="card-sub"></span>
+          </div>
+        </form>
+      </div>
+
+      <div id="eval-results-wrap" class="hidden">
+        <div id="eval-kpis" class="kpi-grid"></div>
+
+        <div class="card chart-card">
+          <div class="card-header">
+            <div>
+              <h3>MAP &amp; MRR vs. Latent Dimension <span class="mono">k</span></h3>
+              <p class="card-sub">SVD-LSI performance compared against the full-dimensional VSM baseline</p>
+            </div>
+          </div>
+          <div id="chart-eval-map" class="chart-host"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>Summary &amp; <span class="mono">k</span>-Sensitivity Table</h3>
+              <p class="card-sub">Ready for inclusion in academic reports</p>
+            </div>
+            <div class="export-bar">
+              <button class="btn btn-ghost btn-sm eval-export-btn" data-table="summary" data-fmt="tex" type="button">Summary LaTeX</button>
+              <button class="btn btn-ghost btn-sm eval-export-btn" data-table="sensitivity" data-fmt="tex" type="button">Sensitivity LaTeX</button>
+              <button class="btn btn-ghost btn-sm eval-export-btn" data-table="summary" data-fmt="md" type="button">Markdown</button>
+              <button class="btn btn-ghost btn-sm eval-export-btn" data-table="summary" data-fmt="csv" type="button">CSV</button>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table" id="eval-summary-table">
+              <thead></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>Per-Query Breakdown</h3>
+              <p class="card-sub">Inspect individual query AP, RR, and P@N scores</p>
+            </div>
+            <input id="eval-per-query-filter" type="text" class="input input-compact" placeholder="Filter query or method..." />
+          </div>
+          <div class="table-scroll max-h-table">
+            <table class="data-table" id="eval-per-query-table">
+              <thead></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ================================================================ -->
+  <!-- PDF PREVIEW SLIDE-OVER DRAWER                                    -->
+  <!-- ================================================================ -->
+  <div id="drawer-backdrop" class="drawer-backdrop hidden"></div>
+  <aside id="pdf-drawer" class="drawer hidden" aria-label="PDF Preview Drawer">
+    <div class="drawer-header">
+      <div>
+        <h3 id="drawer-title" class="mono">Document Preview</h3>
+        <p id="drawer-subtitle" class="card-sub"></p>
+      </div>
+      <div class="btn-group">
+        <a id="drawer-open-tab" class="btn btn-ghost btn-sm" href="#" target="_blank" rel="noopener">Open Tab</a>
+        <a id="drawer-download-link" class="btn btn-secondary btn-sm" href="#" download>Download PDF</a>
+        <button id="drawer-close-btn" class="btn btn-ghost btn-sm" type="button" aria-label="Close preview">&times;</button>
+      </div>
+    </div>
+
+    <div class="drawer-tabs">
+      <button class="drawer-tab active" data-dtab="pdf" type="button">PDF Viewer</button>
+      <button class="drawer-tab" data-dtab="images" type="button">Extracted Images</button>
+      <button class="drawer-tab" data-dtab="narrative" type="button">Cleaned Narrative &amp; Metadata</button>
+    </div>
+
+    <div class="drawer-body">
+      <div id="dtab-pdf" class="drawer-panel active">
+        <iframe id="drawer-pdf-iframe" class="pdf-iframe" title="Inline PDF preview"></iframe>
+        <div id="drawer-no-pdf" class="empty-state hidden">
+          <p>Raw PDF file is not available on disk for this document.</p>
+        </div>
+      </div>
+      <div id="dtab-images" class="drawer-panel">
+        <div id="drawer-images-grid" class="drawer-images-grid"></div>
+      </div>
+      <div id="dtab-narrative" class="drawer-panel">
+        <div id="drawer-meta-grid" class="meta-grid"></div>
+        <div id="drawer-narrative-text" class="narrative-full"></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Image Lightbox -->
+  <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true">
+    <button id="lightbox-close" class="lightbox-close" type="button" aria-label="Close image">&times;</button>
+    <img id="lightbox-img" src="" alt="Extracted PDF figure" />
+    <div id="lightbox-caption" class="lightbox-caption"></div>
+  </div>
+
+  <!-- Floating Tooltip for Interactive SVG Charts -->
+  <div id="chart-tooltip" class="chart-tooltip hidden"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
