@@ -8,13 +8,14 @@
     CFIT: "#9333ea",
     UNLABELED: "#64748b",
   };
-  const LINE_PALETTE = ["#1d4ed8", "#0f766e", "#d97706", "#9333ea", "#dc2626"];
+  const LINE_PALETTE = ["#2563eb", "#0d9488", "#d97706", "#9333ea", "#ef4444"];
 
   const state = {
     status: null,
     rank: 500,
     lastSearch: null,
     lastEval: null,
+    lastSvd: null,
     latentAxes: ["c1", "c2"],
     pdfPage: 1,
     selectedUploadFiles: [],
@@ -24,7 +25,7 @@
   };
 
   // ------------------------------------------------------------------
-  // Helpers
+  // Helpers & Theme
   // ------------------------------------------------------------------
   const $ = (sel) => document.querySelector(sel);
   const $$ = (sel) => Array.from(document.querySelectorAll(sel));
@@ -51,12 +52,14 @@
 
   function catBadge(cat) {
     const c = (cat || "UNLABELED").toUpperCase();
-    const cls = CATEGORY_COLORS[c] ? `cat-${c}` : "cat-UNLABELED";
-    return `<span class="cat-badge ${cls}">${esc(c)}</span>`;
+    const known = Boolean(CATEGORY_COLORS[c]);
+    const cls = known ? `cat-${c}` : "cat-UNLABELED";
+    const dotCls = known ? `dot-${c}` : "dot-UNLABELED";
+    return `<span class="cat-badge ${cls}"><span class="dot ${dotCls}"></span>${esc(c)}</span>`;
   }
 
   function highlightSnippet(text, terms) {
-    let safe = esc(text);
+    const safe = esc(text);
     const uniq = [...new Set((terms || []).filter((t) => t && t.length >= 3))].sort((a, b) => b.length - a.length);
     if (!uniq.length) return safe;
     const pattern = new RegExp(`\\b(${uniq.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")}\\w*)`, "gi");
@@ -72,6 +75,20 @@
     return data;
   }
 
+  function showToast(message, type = "success") {
+    const stack = $("#toast-stack");
+    const el = document.createElement("div");
+    el.className = `toast ${type}`;
+    el.textContent = message;
+    stack.appendChild(el);
+    setTimeout(() => {
+      el.style.opacity = "0";
+      el.style.transform = "translateY(6px)";
+      el.style.transition = "all 0.2s ease";
+      setTimeout(() => el.remove(), 220);
+    }, 3600);
+  }
+
   function showBanner(message, type = "warn") {
     const el = $("#global-banner");
     el.className = `banner ${type === "success" ? "success" : type === "error" ? "error" : ""}`;
@@ -84,16 +101,52 @@
     $("#global-banner").classList.add("hidden");
   }
 
+  // Theme initialization & toggle
+  function applyTheme(theme) {
+    document.documentElement.setAttribute("data-theme", theme);
+    $("#theme-icon-moon").classList.toggle("hidden", theme === "dark");
+    $("#theme-icon-sun").classList.toggle("hidden", theme !== "dark");
+    try {
+      localStorage.setItem("lsi-portal-theme", theme);
+    } catch {}
+  }
+
+  (function initTheme() {
+    let saved = "light";
+    try {
+      saved = localStorage.getItem("lsi-portal-theme") || "light";
+    } catch {}
+    applyTheme(saved);
+  })();
+
+  $("#theme-toggle-btn").addEventListener("click", () => {
+    const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    applyTheme(next);
+  });
+
+  // Keyboard shortcut `/` to focus search input
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) {
+      e.preventDefault();
+      $("#search-query").focus();
+      $("#search-query").select();
+    }
+    if (e.key === "Escape") {
+      $("#lightbox").classList.add("hidden");
+      closeDrawer();
+    }
+  });
+
   // Tooltip controller
   const tooltipEl = $("#chart-tooltip");
   function showTooltip(evt, html) {
     tooltipEl.innerHTML = html;
     tooltipEl.classList.remove("hidden");
-    const pad = 12;
+    const pad = 14;
     let x = evt.clientX + pad;
     let y = evt.clientY + pad;
-    if (x + 280 > window.innerWidth) x = evt.clientX - 280;
-    if (y + 120 > window.innerHeight) y = evt.clientY - 100;
+    if (x + 290 > window.innerWidth) x = evt.clientX - 290;
+    if (y + 130 > window.innerHeight) y = evt.clientY - 110;
     tooltipEl.style.left = `${Math.max(8, x)}px`;
     tooltipEl.style.top = `${Math.max(8, y)}px`;
   }
@@ -130,7 +183,6 @@
       state.status = st;
       renderStatus(st);
 
-      // Populate dynamic filters once corpus is ready
       if (st.corpus) {
         state.rank = st.corpus.rank;
         const maxRange = Math.min(st.corpus.rank, 600);
@@ -146,26 +198,34 @@
         populateSelect("#pdf-filter-year", st.pdf_db.years, "All Years");
       }
 
-      if (prevState !== "ready" && st.state === "ready") {
-        // Trigger initial search automatically so user sees rich results immediately
-        if (!state.lastSearch) {
-          runSearch();
-        }
+      if (prevState !== "ready" && st.state === "ready" && !state.lastSearch) {
+        runSearch();
       }
 
-      const shouldPoll = st.state === "initializing" || st.state === "loading" || st.state === "rebuilding" || st.rebuild?.running;
+      const shouldPoll =
+        st.state === "initializing" ||
+        st.state === "loading" ||
+        st.state === "rebuilding" ||
+        st.rebuild?.running;
       clearTimeout(state.statusPollTimer);
       if (shouldPoll) {
         state.statusPollTimer = setTimeout(refreshStatus, 1800);
       } else if (prevState === "rebuilding" && st.state === "ready") {
-        showBanner(st.rebuild?.message || "SVD index rebuilt successfully.", "success");
+        hideBanner();
+        showToast(st.rebuild?.message || "SVD index rebuilt successfully.", "success");
         if (state.pdfsLoaded) loadPdfList();
         if (state.svdLoaded) loadSvdDiagnostics(parseInt($("#svd-k-num").value, 10) || 150);
       }
-    } catch (err) {
-      $("#engine-status-pill").textContent = "Server offline";
-      $("#engine-status-pill").className = "status-pill error";
+    } catch {
+      setStatusPill("error", "Server offline");
     }
+  }
+
+  function setStatusPill(cls, text) {
+    const pill = $("#engine-status-pill");
+    pill.className = `status-pill ${cls}`;
+    const textEl = pill.querySelector(".status-text");
+    if (textEl) textEl.textContent = text;
   }
 
   function populateSelect(selector, values, allLabel) {
@@ -178,27 +238,21 @@
   }
 
   function renderStatus(st) {
-    const pill = $("#engine-status-pill");
     const hdrRebuild = $("#header-rebuild-btn");
     const rebuildCard = $("#pdf-rebuild-card");
     const rebuildBtn = $("#rebuild-index-btn");
 
     if (st.state === "ready") {
-      pill.textContent = `Ready • ${st.corpus.n_docs.toLocaleString()} docs (r=${st.corpus.rank})`;
-      pill.className = "status-pill ready";
+      setStatusPill("ready", `Ready • ${st.corpus.n_docs.toLocaleString()} docs`);
     } else if (st.state === "rebuilding") {
-      pill.textContent = `Rebuilding SVD...`;
-      pill.className = "status-pill rebuilding";
+      setStatusPill("rebuilding", "Rebuilding SVD...");
       showBanner(st.rebuild?.message || "Re-ingesting PDFs and computing SVD...", "warn");
     } else if (st.state === "loading" || st.state === "initializing") {
-      pill.textContent = "Loading SVD cache...";
-      pill.className = "status-pill loading";
+      setStatusPill("loading", "Loading SVD cache...");
     } else if (st.state === "empty") {
-      pill.textContent = "Empty corpus";
-      pill.className = "status-pill loading";
+      setStatusPill("loading", "Empty corpus");
     } else {
-      pill.textContent = "Error";
-      pill.className = "status-pill error";
+      setStatusPill("error", "Engine error");
       showBanner(st.error || "Engine failed to load.", "error");
     }
 
@@ -209,7 +263,7 @@
     rebuildBtn.textContent = st.rebuild?.running ? "Rebuilding SVD..." : "Re-ingest & Rebuild SVD Index";
     if (isStale) {
       $("#pdf-rebuild-desc").textContent =
-        `${st.pdf_db.pending_index} uploaded PDF(s) or recent deletions are not yet reflected in the active SVD index. Click rebuild to update.`;
+        `${st.pdf_db.pending_index} uploaded PDF(s) or recent deletions are awaiting SVD re-indexing. Click Rebuild to update search.`;
     } else if (st.rebuild?.stage === "completed") {
       $("#pdf-rebuild-desc").textContent = st.rebuild.message;
     }
@@ -221,7 +275,7 @@
       showBanner("Started background PDF ingestion & SVD index rebuild...", "warn");
       refreshStatus();
     } catch (err) {
-      showBanner(`Rebuild failed to start: ${err.message}`, "error");
+      showToast(`Rebuild failed: ${err.message}`, "error");
     }
   }
   $("#header-rebuild-btn").addEventListener("click", triggerRebuild);
@@ -230,28 +284,50 @@
   // ------------------------------------------------------------------
   // TAB 1: SEARCH QUERY & VISUALIZATION
   // ------------------------------------------------------------------
-  function syncKInputs(rangeSel, numSel, valSel, onDone) {
+  function updateKPresetHighlight(kVal) {
+    $$(".preset-pill").forEach((p) => p.classList.toggle("active", parseInt(p.dataset.k, 10) === kVal));
+  }
+
+  function syncKInputs(rangeSel, numSel, valSel, onDone, withPresets = false) {
     const r = $(rangeSel);
     const n = $(numSel);
     const v = $(valSel);
     r.addEventListener("input", () => {
-      n.value = r.value;
-      v.textContent = r.value;
+      const val = parseInt(r.value, 10);
+      n.value = val;
+      if (v) v.textContent = val;
+      if (withPresets) updateKPresetHighlight(val);
     });
     r.addEventListener("change", () => onDone(parseInt(r.value, 10)));
     n.addEventListener("change", () => {
       const clamped = Math.max(1, Math.min(state.rank, parseInt(n.value, 10) || 1));
       n.value = clamped;
       r.value = Math.min(parseInt(r.max, 10), clamped);
-      v.textContent = clamped;
+      if (v) v.textContent = clamped;
+      if (withPresets) updateKPresetHighlight(clamped);
       onDone(clamped);
     });
   }
 
-  syncKInputs("#search-k-range", "#search-k-num", "#search-k-val", () => {
-    if ($("#search-query").value.trim() && state.status?.state === "ready") {
-      runSearch();
-    }
+  syncKInputs(
+    "#search-k-range",
+    "#search-k-num",
+    "#search-k-val",
+    () => {
+      if ($("#search-query").value.trim() && state.status?.state === "ready") runSearch();
+    },
+    true
+  );
+
+  $$(".preset-pill").forEach((pill) => {
+    pill.addEventListener("click", () => {
+      const k = Math.min(state.rank, parseInt(pill.dataset.k, 10));
+      $("#search-k-num").value = k;
+      $("#search-k-range").value = Math.min(parseInt($("#search-k-range").max, 10), k);
+      $("#search-k-val").textContent = k;
+      updateKPresetHighlight(k);
+      if ($("#search-query").value.trim() && state.status?.state === "ready") runSearch();
+    });
   });
 
   syncKInputs("#svd-k-range", "#svd-k-num", "#svd-k-val", (k) => {
@@ -283,6 +359,11 @@
     btn.disabled = true;
     btn.textContent = "Searching...";
 
+    if (!state.lastSearch) {
+      $("#search-empty-state").classList.add("hidden");
+      $("#search-skeleton").classList.remove("hidden");
+    }
+
     try {
       const payload = {
         query,
@@ -299,9 +380,11 @@
       });
       state.lastSearch = data;
       hideBanner();
+      $("#search-skeleton").classList.add("hidden");
       renderSearchResults(data);
     } catch (err) {
-      showBanner(err.message, "error");
+      $("#search-skeleton").classList.add("hidden");
+      showToast(err.message, "error");
     } finally {
       btn.disabled = false;
       btn.textContent = "Search";
@@ -350,7 +433,7 @@
       <div class="kpi-card">
         <div class="kpi-label">Top-${data.top_n} Overlap</div>
         <div class="kpi-value">${s.overlap_top_n} / ${data.top_n}</div>
-        <div class="kpi-sub">${s.semantic_discoveries} latent-only hits</div>
+        <div class="kpi-sub">${s.semantic_discoveries} latent-only discoveries</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">Retained Energy</div>
@@ -391,17 +474,17 @@
               <div class="result-top">
                 <div>
                   <div class="result-title-row">
-                    <span class="rank-badge">#${hit.rank}</span>
+                    <span class="rank-badge ${hit.rank <= 3 ? "rank-top" : ""}">#${hit.rank}</span>
                     <span class="doc-title">${esc(hit.doc_id)}</span>
                     ${catBadge(hit.category)}
                     ${shiftHtml}
                   </div>
                   <div class="meta-line">
-                    <span><strong>Year/Date:</strong> ${esc(hit.date || hit.year || "-")}</span>
+                    <span><strong>Date:</strong> ${esc(hit.date || hit.year || "-")}</span>
                     ${hit.aircraft_type ? `<span><strong>Aircraft:</strong> ${esc(hit.aircraft_type)}</span>` : ""}
                     ${hit.phase ? `<span><strong>Phase:</strong> ${esc(hit.phase)}</span>` : ""}
-                    <span><strong>Words:</strong> ${hit.word_count.toLocaleString()}</span>
-                    <span class="mono">LSI #${hit.lsi_rank} | VSM #${hit.vsm_rank}</span>
+                    <span><strong>Length:</strong> ${hit.word_count.toLocaleString()} words</span>
+                    <span class="mono">LSI #${hit.lsi_rank} &bull; VSM #${hit.vsm_rank}</span>
                   </div>
                 </div>
                 <div class="score-bars">
@@ -419,13 +502,14 @@
               <p class="snippet">${highlightSnippet(hit.snippet, highlightTerms)}</p>
 
               <div class="card-images-strip" id="imgs-${esc(hit.doc_id)}">
-                ${hit.has_pdf ? `<span class="img-hint">Loading embedded PDF images...</span>` : `<span class="img-hint">Raw PDF not found on disk</span>`}
+                ${hit.has_pdf ? `<span class="img-hint">Inspecting PDF figures...</span>` : `<span class="img-hint">Raw PDF not found on disk</span>`}
               </div>
 
               <div class="result-footer">
                 <div class="btn-group">
                   <button class="btn btn-primary btn-sm preview-doc-btn" data-doc-id="${esc(hit.doc_id)}" type="button">
-                    ${hit.has_pdf ? "Preview PDF &amp; Details" : "View Full Narrative"}
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                    <span>${hit.has_pdf ? "Preview PDF & Details" : "View Narrative"}</span>
                   </button>
                   ${
                     hit.has_pdf
@@ -435,7 +519,7 @@
                 </div>
                 ${
                   hit.source_url
-                    ? `<a class="card-sub" href="${esc(hit.source_url)}" target="_blank" rel="noopener">ASN Source &nearr;</a>`
+                    ? `<a class="preview-link" style="font-size:12px" href="${esc(hit.source_url)}" target="_blank" rel="noopener">ASN Source &nearr;</a>`
                     : `<span class="card-sub mono">${esc(hit.pdf_filename || "")}</span>`
                 }
               </div>
@@ -448,7 +532,6 @@
         btn.addEventListener("click", () => openDocumentDrawer(btn.dataset.docId));
       });
 
-      // Lazily load embedded PDF images for top results
       data.results.forEach((hit) => {
         if (hit.has_pdf) loadCardImages(hit.doc_id);
       });
@@ -485,20 +568,24 @@
     try {
       const manifest = await apiJson(`/api/pdfs/${encodeURIComponent(docId)}/images`);
       if (!manifest.images || !manifest.images.length) {
-        strip.innerHTML = `<span class="img-hint">Text-only PDF (${manifest.page_count || "?"} pages — no embedded raster images)</span>`;
+        strip.innerHTML = `<span class="img-hint">Text-only PDF &bull; ${manifest.page_count || "?"} pages</span>`;
         return;
       }
       strip.innerHTML = manifest.images
         .map(
-          (img) =>
-            `<img class="pdf-thumb" src="${esc(img.url)}" alt="Figure p.${img.page}" title="Page ${img.page} (${img.width}x${img.height}) — click to enlarge" data-full="${esc(img.url)}" data-cap="${esc(docId)} — Page ${img.page} (${img.width}x${img.height})" />`
+          (img) => `
+            <div class="thumb-wrap" data-full="${esc(img.url)}" data-cap="${esc(docId)} — Page ${img.page} (${img.width}x${img.height})">
+              <img class="pdf-thumb" src="${esc(img.url)}" alt="Figure p.${img.page}" loading="lazy" />
+              <span class="thumb-page-tag">p.${img.page}</span>
+            </div>
+          `
         )
         .join("");
-      strip.querySelectorAll(".pdf-thumb").forEach((imgEl) => {
-        imgEl.addEventListener("click", () => openLightbox(imgEl.dataset.full, imgEl.dataset.cap));
+      strip.querySelectorAll(".thumb-wrap").forEach((wrap) => {
+        wrap.addEventListener("click", () => openLightbox(wrap.dataset.full, wrap.dataset.cap));
       });
     } catch {
-      strip.innerHTML = `<span class="img-hint">Could not inspect PDF images</span>`;
+      strip.innerHTML = `<span class="img-hint">PDF image preview unavailable</span>`;
     }
   }
 
@@ -540,12 +627,17 @@
         fmt: btn.dataset.fmt,
       });
       window.location.href = `/api/search/export?${qs.toString()}`;
+      showToast(`Downloading ${btn.dataset.fmt.toUpperCase()} export...`, "success");
     });
   });
 
   $("#dl-score-comp-png").addEventListener("click", () => {
     if (!state.lastSearch) return;
-    const qs = new URLSearchParams({ query: state.lastSearch.query, k: String(state.lastSearch.k), top_n: String(Math.min(10, state.lastSearch.top_n)) });
+    const qs = new URLSearchParams({
+      query: state.lastSearch.query,
+      k: String(state.lastSearch.k),
+      top_n: String(Math.min(10, state.lastSearch.top_n)),
+    });
     window.open(`/api/charts/score_comparison.png?${qs}`, "_blank");
   });
   $("#dl-score-k-png").addEventListener("click", () => {
@@ -555,7 +647,7 @@
   });
 
   // ------------------------------------------------------------------
-  // INTERACTIVE ZERO-DEPENDENCY SVG CHARTS
+  // REFINED INTERACTIVE SVG CHARTS (Gradient fills, theme-aware)
   // ------------------------------------------------------------------
   function renderScoreComparisonChart(containerSel, rows, k) {
     const host = $(containerSel);
@@ -564,20 +656,20 @@
       return;
     }
     const W = 540, H = 250;
-    const pad = { top: 18, right: 16, bottom: 64, left: 44 };
+    const pad = { top: 18, right: 16, bottom: 44, left: 46 };
     const cw = W - pad.left - pad.right;
     const ch = H - pad.top - pad.bottom;
-    const maxVal = Math.max(0.1, ...rows.flatMap((r) => [r.vsm_score, r.lsi_score]));
+    const maxVal = Math.max(0.1, ...rows.flatMap((r) => [r.vsm_score, r.lsi_score])) * 1.08;
     const yScale = (v) => pad.top + ch - (Math.max(0, v) / maxVal) * ch;
     const groupW = cw / rows.length;
-    const barW = Math.max(6, Math.min(20, groupW * 0.34));
+    const barW = Math.max(8, Math.min(20, groupW * 0.34));
 
     let grid = "";
     for (let t = 0; t <= 4; t++) {
       const val = (maxVal * t) / 4;
       const y = yScale(val);
-      grid += `<line x1="${pad.left}" y1="${y}" x2="${W - pad.right}" y2="${y}" stroke="#e2e8f0" stroke-dasharray="3,3" />`;
-      grid += `<text x="${pad.left - 6}" y="${y + 4}" text-anchor="end" font-size="10" fill="#64748b">${val.toFixed(2)}</text>`;
+      grid += `<line x1="${pad.left}" y1="${y}" x2="${W - pad.right}" y2="${y}" stroke="var(--chart-grid)" stroke-dasharray="3,4" />`;
+      grid += `<text x="${pad.left - 8}" y="${y + 4}" text-anchor="end" font-size="10" fill="var(--text-muted)">${val.toFixed(2)}</text>`;
     }
 
     let bars = "";
@@ -585,24 +677,31 @@
       const cx = pad.left + i * groupW + groupW / 2;
       const yV = yScale(r.vsm_score);
       const yL = yScale(r.lsi_score);
-      const hV = Math.max(1, pad.top + ch - yV);
-      const hL = Math.max(1, pad.top + ch - yL);
-      const tip = esc(`<strong>${r.doc_id}</strong><br/>Category: ${r.category}<br/>VSM: ${r.vsm_score.toFixed(4)}<br/>SVD-LSI (k=${k}): ${r.lsi_score.toFixed(4)}`);
-      bars += `<rect class="svg-hover" data-tip="${tip}" x="${cx - barW - 1}" y="${yV}" width="${barW}" height="${hV}" rx="2" fill="#94a3b8" />`;
-      bars += `<rect class="svg-hover" data-tip="${tip}" x="${cx + 1}" y="${yL}" width="${barW}" height="${hL}" rx="2" fill="#1d4ed8" />`;
-      const shortLbl = `#${i + 1}`;
-      bars += `<text x="${cx}" y="${H - 44}" text-anchor="middle" font-size="10" fill="#475569" font-family="monospace">${shortLbl}</text>`;
+      const hV = Math.max(2, pad.top + ch - yV);
+      const hL = Math.max(2, pad.top + ch - yL);
+      const tip = esc(
+        `<strong>#${i + 1} ${r.doc_id}</strong><br/>Category: ${r.category}<br/>VSM: ${r.vsm_score.toFixed(4)}<br/>SVD-LSI (k=${k}): ${r.lsi_score.toFixed(4)}`
+      );
+      bars += `<rect class="svg-hover" data-tip="${tip}" x="${cx - barW - 1.5}" y="${yV}" width="${barW}" height="${hV}" rx="4" fill="#94a3b8" fill-opacity="0.82" />`;
+      bars += `<rect class="svg-hover" data-tip="${tip}" x="${cx + 1.5}" y="${yL}" width="${barW}" height="${hL}" rx="4" fill="url(#lsiBarGrad)" />`;
+      bars += `<text x="${cx}" y="${H - 22}" text-anchor="middle" font-size="10.5" fill="var(--text-muted)" font-family="monospace">#${i + 1}</text>`;
     });
 
     host.innerHTML = `
       <svg viewBox="0 0 ${W} ${H}">
+        <defs>
+          <linearGradient id="lsiBarGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#2563eb"/>
+            <stop offset="100%" stop-color="#0d9488"/>
+          </linearGradient>
+        </defs>
         ${grid}
-        <line x1="${pad.left}" y1="${pad.top + ch}" x2="${W - pad.right}" y2="${pad.top + ch}" stroke="#cbd5e1" />
+        <line x1="${pad.left}" y1="${pad.top + ch}" x2="${W - pad.right}" y2="${pad.top + ch}" stroke="var(--chart-axis)" />
         ${bars}
       </svg>
       <div class="chart-legend">
         <span class="legend-item"><span class="legend-swatch" style="background:#94a3b8"></span>VSM Baseline</span>
-        <span class="legend-item"><span class="legend-swatch" style="background:#1d4ed8"></span>SVD-LSI (k=${k})</span>
+        <span class="legend-item"><span class="legend-swatch" style="background:linear-gradient(135deg,#2563eb,#0d9488)"></span>SVD-LSI (k=${k})</span>
       </div>
     `;
     bindSvgTooltips(host);
@@ -622,7 +721,7 @@
 
     const allScores = series.flatMap((s) => s.scores);
     const minY = Math.min(0, ...allScores);
-    const maxY = Math.max(0.1, ...allScores);
+    const maxY = Math.max(0.1, ...allScores) * 1.06;
     const minX = ks[0];
     const maxX = Math.max(ks[ks.length - 1], minX + 1);
     const xScale = (x) => pad.left + ((x - minX) / (maxX - minX)) * cw;
@@ -632,34 +731,34 @@
     for (let t = 0; t <= 4; t++) {
       const val = minY + ((maxY - minY) * t) / 4;
       const y = yScale(val);
-      grid += `<line x1="${pad.left}" y1="${y}" x2="${W - pad.right}" y2="${y}" stroke="#e2e8f0" stroke-dasharray="3,3" />`;
-      grid += `<text x="${pad.left - 6}" y="${y + 4}" text-anchor="end" font-size="10" fill="#64748b">${val.toFixed(2)}</text>`;
+      grid += `<line x1="${pad.left}" y1="${y}" x2="${W - pad.right}" y2="${y}" stroke="var(--chart-grid)" stroke-dasharray="3,4" />`;
+      grid += `<text x="${pad.left - 8}" y="${y + 4}" text-anchor="end" font-size="10" fill="var(--text-muted)">${val.toFixed(2)}</text>`;
     }
 
     const kLineX = xScale(activeK);
-    let paths = `<line x1="${kLineX}" y1="${pad.top}" x2="${kLineX}" y2="${pad.top + ch}" stroke="#dc2626" stroke-dasharray="4,4" stroke-width="1.3" />`;
+    let paths = `<line x1="${kLineX}" y1="${pad.top}" x2="${kLineX}" y2="${pad.top + ch}" stroke="#ef4444" stroke-dasharray="4,4" stroke-width="1.4" />`;
     let legend = "";
 
     series.forEach((s, si) => {
       const color = LINE_PALETTE[si % LINE_PALETTE.length];
       const pts = ks.map((kv, i) => `${xScale(kv).toFixed(1)},${yScale(s.scores[i]).toFixed(1)}`).join(" ");
-      paths += `<polyline fill="none" stroke="${color}" stroke-width="2" points="${pts}" />`;
+      paths += `<polyline fill="none" stroke="${color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" points="${pts}" />`;
       ks.forEach((kv, i) => {
         const tip = esc(`<strong>#${si + 1} ${s.doc_id}</strong><br/>k = ${kv}<br/>LSI Score: ${s.scores[i].toFixed(4)}`);
-        paths += `<circle class="svg-hover" data-tip="${tip}" cx="${xScale(kv)}" cy="${yScale(s.scores[i])}" r="3.5" fill="${color}" stroke="#fff" stroke-width="1" />`;
+        paths += `<circle class="svg-hover" data-tip="${tip}" cx="${xScale(kv)}" cy="${yScale(s.scores[i])}" r="3.8" fill="${color}" stroke="var(--surface)" stroke-width="1.5" />`;
       });
       legend += `<span class="legend-item"><span class="legend-swatch" style="background:${color}"></span>#${si + 1} ${esc(s.doc_id.slice(-16))}</span>`;
     });
 
     const xTicks = ks.filter((_, i) => i === 0 || i === ks.length - 1 || i % Math.ceil(ks.length / 5) === 0);
     const xAxisLabels = xTicks
-      .map((kv) => `<text x="${xScale(kv)}" y="${H - 12}" text-anchor="middle" font-size="10" fill="#64748b">${kv}</text>`)
+      .map((kv) => `<text x="${xScale(kv)}" y="${H - 12}" text-anchor="middle" font-size="10" fill="var(--text-muted)">${kv}</text>`)
       .join("");
 
     host.innerHTML = `
       <svg viewBox="0 0 ${W} ${H}">
         ${grid}
-        <line x1="${pad.left}" y1="${pad.top + ch}" x2="${W - pad.right}" y2="${pad.top + ch}" stroke="#cbd5e1" />
+        <line x1="${pad.left}" y1="${pad.top + ch}" x2="${W - pad.right}" y2="${pad.top + ch}" stroke="var(--chart-axis)" />
         ${paths}
         ${xAxisLabels}
       </svg>
@@ -675,8 +774,8 @@
       return;
     }
     const [axX, axY] = axes;
-    const W = 900, H = 300;
-    const pad = { top: 20, right: 24, bottom: 34, left: 48 };
+    const W = 900, H = 310;
+    const pad = { top: 20, right: 24, bottom: 36, left: 48 };
     const cw = W - pad.left - pad.right;
     const ch = H - pad.top - pad.bottom;
 
@@ -686,10 +785,10 @@
       allX.push(proj.query_point[axX]);
       allY.push(proj.query_point[axY]);
     }
-    const minX = Math.min(...allX) - 0.04;
-    const maxX = Math.max(...allX) + 0.04;
-    const minY = Math.min(...allY) - 0.04;
-    const maxY = Math.max(...allY) + 0.04;
+    const minX = Math.min(...allX) - 0.05;
+    const maxX = Math.max(...allX) + 0.05;
+    const minY = Math.min(...allY) - 0.05;
+    const maxY = Math.max(...allY) + 0.05;
 
     const xScale = (x) => pad.left + ((x - minX) / (maxX - minX || 1)) * cw;
     const yScale = (y) => pad.top + ch - ((y - minY) / (maxY - minY || 1)) * ch;
@@ -705,9 +804,9 @@
         `<strong>${p.is_top ? `#${p.rank} ` : ""}${p.doc_id}</strong><br/>Category: ${p.category}<br/>LSI Score: ${p.score.toFixed(4)}<br/><em>Click to preview PDF</em>`
       );
       if (p.is_top) {
-        topDots += `<circle class="svg-hover svg-click-doc" data-doc-id="${esc(p.doc_id)}" data-tip="${tip}" cx="${cx}" cy="${cy}" r="6" fill="${color}" stroke="#0f172a" stroke-width="1.5" style="cursor:pointer" />`;
+        topDots += `<circle class="svg-hover svg-click-doc" data-doc-id="${esc(p.doc_id)}" data-tip="${tip}" cx="${cx}" cy="${cy}" r="6.5" fill="${color}" stroke="var(--text)" stroke-width="1.6" style="cursor:pointer" />`;
       } else {
-        bgDots += `<circle class="svg-hover svg-click-doc" data-doc-id="${esc(p.doc_id)}" data-tip="${tip}" cx="${cx}" cy="${cy}" r="3.2" fill="${color}" fill-opacity="0.32" style="cursor:pointer" />`;
+        bgDots += `<circle class="svg-hover svg-click-doc" data-doc-id="${esc(p.doc_id)}" data-tip="${tip}" cx="${cx}" cy="${cy}" r="3.4" fill="${color}" fill-opacity="0.35" style="cursor:pointer" />`;
       }
     });
 
@@ -718,30 +817,31 @@
       const qTip = esc(`<strong>Projected Query q&#770;</strong><br/>"${proj.query_point.label}"`);
       queryMarker = `
         <g class="svg-hover" data-tip="${qTip}" transform="translate(${qx},${qy})">
-          <polygon points="0,-10 3,-3 10,-3 4.5,1.5 6.5,9 0,4.5 -6.5,9 -4.5,1.5 -10,-3 -3,-3" fill="#dc2626" stroke="#ffffff" stroke-width="1.5" />
+          <circle r="16" fill="#ef4444" fill-opacity="0.16" />
+          <polygon points="0,-10 3,-3 10,-3 4.5,1.5 6.5,9 0,4.5 -6.5,9 -4.5,1.5 -10,-3 -3,-3" fill="#ef4444" stroke="#ffffff" stroke-width="1.6" />
         </g>
       `;
     }
 
-    const zeroX = minX < 0 && maxX > 0 ? `<line x1="${xScale(0)}" y1="${pad.top}" x2="${xScale(0)}" y2="${pad.top + ch}" stroke="#cbd5e1" stroke-dasharray="3,3" />` : "";
-    const zeroY = minY < 0 && maxY > 0 ? `<line x1="${pad.left}" y1="${yScale(0)}" x2="${W - pad.right}" y2="${yScale(0)}" stroke="#cbd5e1" stroke-dasharray="3,3" />` : "";
+    const zeroX = minX < 0 && maxX > 0 ? `<line x1="${xScale(0)}" y1="${pad.top}" x2="${xScale(0)}" y2="${pad.top + ch}" stroke="var(--chart-axis)" stroke-dasharray="3,4" />` : "";
+    const zeroY = minY < 0 && maxY > 0 ? `<line x1="${pad.left}" y1="${yScale(0)}" x2="${W - pad.right}" y2="${yScale(0)}" stroke="var(--chart-axis)" stroke-dasharray="3,4" />` : "";
 
     host.innerHTML = `
       <svg viewBox="0 0 ${W} ${H}">
-        <rect x="${pad.left}" y="${pad.top}" width="${cw}" height="${ch}" fill="#f8fafc" stroke="#e2e8f0" rx="4" />
+        <rect x="${pad.left}" y="${pad.top}" width="${cw}" height="${ch}" fill="var(--chart-canvas)" stroke="var(--border)" rx="8" />
         ${zeroX}${zeroY}
         ${bgDots}
         ${topDots}
         ${queryMarker}
-        <text x="${W / 2}" y="${H - 8}" text-anchor="middle" font-size="11" fill="#475569">Normalized Latent Component ${axX.toUpperCase()}</text>
-        <text x="14" y="${H / 2}" text-anchor="middle" font-size="11" fill="#475569" transform="rotate(-90 14 ${H / 2})">${axY.toUpperCase()}</text>
+        <text x="${W / 2}" y="${H - 10}" text-anchor="middle" font-size="11" fill="var(--text-muted)">Normalized Latent Axis ${axX.toUpperCase()}</text>
+        <text x="15" y="${H / 2}" text-anchor="middle" font-size="11" fill="var(--text-muted)" transform="rotate(-90 15 ${H / 2})">${axY.toUpperCase()}</text>
       </svg>
       <div class="chart-legend">
-        <span class="legend-item"><span class="legend-swatch" style="background:#dc2626"></span>Projected Query q&#770;</span>
+        <span class="legend-item"><span class="legend-swatch" style="background:#ef4444"></span>Projected Query q&#770;</span>
         ${Object.entries(CATEGORY_COLORS)
           .map(([cat, col]) => `<span class="legend-item"><span class="legend-swatch" style="background:${col}"></span>${cat}</span>`)
           .join("")}
-        <span class="legend-item">(Outlined circles = Top retrieved)</span>
+        <span class="legend-item">(Outlined = Top retrieved)</span>
       </div>
     `;
     bindSvgTooltips(host);
@@ -756,8 +856,9 @@
       host.innerHTML = `<p class="empty-state">No data</p>`;
       return;
     }
+    const gradId = `areaGrad_${containerSel.replace(/[^a-z0-9]/gi, "")}`;
     const W = 540, H = 250;
-    const pad = { top: 18, right: 18, bottom: 38, left: 52 };
+    const pad = { top: 18, right: 18, bottom: 38, left: 54 };
     const cw = W - pad.left - pad.right;
     const ch = H - pad.top - pad.bottom;
 
@@ -769,7 +870,7 @@
     const minX = Math.min(...xs);
     const maxX = Math.max(...xs, minX + 1);
     const minY = Math.min(0, ...ys);
-    const maxY = Math.max(0.05, ...ys) * 1.05;
+    const maxY = Math.max(0.05, ...ys) * 1.06;
 
     const xScale = (x) => pad.left + ((x - minX) / (maxX - minX)) * cw;
     const yScale = (y) => pad.top + ch - ((y - minY) / (maxY - minY || 1)) * ch;
@@ -778,25 +879,29 @@
     for (let t = 0; t <= 4; t++) {
       const val = minY + ((maxY - minY) * t) / 4;
       const y = yScale(val);
-      grid += `<line x1="${pad.left}" y1="${y}" x2="${W - pad.right}" y2="${y}" stroke="#e2e8f0" stroke-dasharray="3,3" />`;
-      grid += `<text x="${pad.left - 6}" y="${y + 4}" text-anchor="end" font-size="10" fill="#64748b">${val >= 10 ? val.toFixed(0) : val.toFixed(2)}</text>`;
+      grid += `<line x1="${pad.left}" y1="${y}" x2="${W - pad.right}" y2="${y}" stroke="var(--chart-grid)" stroke-dasharray="3,4" />`;
+      grid += `<text x="${pad.left - 8}" y="${y + 4}" text-anchor="end" font-size="10" fill="var(--text-muted)">${val >= 10 ? val.toFixed(0) : val.toFixed(2)}</text>`;
     }
 
-    const poly1 = points.map((p) => `${xScale(p[xKey]).toFixed(1)},${yScale(p[yKey]).toFixed(1)}`).join(" ");
+    const polyCoords = points.map((p) => `${xScale(p[xKey]).toFixed(1)},${yScale(p[yKey]).toFixed(1)}`);
+    const poly1 = polyCoords.join(" ");
+    const baseLineBottom = (pad.top + ch).toFixed(1);
+    const areaPath = `M ${xScale(points[0][xKey]).toFixed(1)},${baseLineBottom} L ${polyCoords.join(" L ")} L ${xScale(points[points.length - 1][xKey]).toFixed(1)},${baseLineBottom} Z`;
+
     let extra = "";
     if (secondKey) {
       const poly2 = points.map((p) => `${xScale(p[xKey]).toFixed(1)},${yScale(p[secondKey]).toFixed(1)}`).join(" ");
-      extra += `<polyline fill="none" stroke="${secondColor}" stroke-width="2" points="${poly2}" />`;
+      extra += `<polyline fill="none" stroke="${secondColor}" stroke-width="2.2" stroke-linecap="round" points="${poly2}" />`;
     }
     if (baselineY !== undefined) {
       const by = yScale(baselineY);
       extra += `<line x1="${pad.left}" y1="${by}" x2="${W - pad.right}" y2="${by}" stroke="#64748b" stroke-dasharray="5,4" stroke-width="1.6" />`;
-      extra += `<text x="${W - pad.right - 4}" y="${by - 5}" text-anchor="end" font-size="10" fill="#475569">VSM Baseline (${Number(baselineY).toFixed(4)})</text>`;
+      extra += `<text x="${W - pad.right - 4}" y="${by - 6}" text-anchor="end" font-size="10" fill="var(--text-muted)">VSM Baseline (${Number(baselineY).toFixed(4)})</text>`;
     }
     if (kMarker !== undefined) {
       const kx = xScale(kMarker);
-      extra += `<line x1="${kx}" y1="${pad.top}" x2="${kx}" y2="${pad.top + ch}" stroke="#dc2626" stroke-dasharray="4,4" stroke-width="1.5" />`;
-      extra += `<text x="${Math.min(W - pad.right - 36, kx + 5)}" y="${pad.top + 13}" font-size="10" fill="#dc2626" font-weight="700">k=${kMarker}</text>`;
+      extra += `<line x1="${kx}" y1="${pad.top}" x2="${kx}" y2="${pad.top + ch}" stroke="#ef4444" stroke-dasharray="4,4" stroke-width="1.5" />`;
+      extra += `<text x="${Math.min(W - pad.right - 38, kx + 6)}" y="${pad.top + 13}" font-size="10.5" fill="#ef4444" font-weight="700">k=${kMarker}</text>`;
     }
 
     const showDots = points.length <= 35;
@@ -804,14 +909,14 @@
       ? points
           .map((p) => {
             const tip = esc(`${xLabel}: ${p[xKey]}<br/>${yLabel}: ${p[yKey]}${secondKey ? `<br/>${secondLabel}: ${p[secondKey]}` : ""}`);
-            return `<circle class="svg-hover" data-tip="${tip}" cx="${xScale(p[xKey])}" cy="${yScale(p[yKey])}" r="4" fill="${color}" stroke="#fff" stroke-width="1" />`;
+            return `<circle class="svg-hover" data-tip="${tip}" cx="${xScale(p[xKey])}" cy="${yScale(p[yKey])}" r="4.2" fill="${color}" stroke="var(--surface)" stroke-width="1.5" />`;
           })
           .join("")
       : points
           .filter((_, idx) => idx % Math.max(1, Math.floor(points.length / 40)) === 0 || points[idx][xKey] === kMarker)
           .map((p) => {
             const tip = esc(`${xLabel}: ${p[xKey]}<br/>${yLabel}: ${p[yKey]}`);
-            return `<circle class="svg-hover" data-tip="${tip}" cx="${xScale(p[xKey])}" cy="${yScale(p[yKey])}" r="3.5" fill="${color}" fill-opacity="0.7" />`;
+            return `<circle class="svg-hover" data-tip="${tip}" cx="${xScale(p[xKey])}" cy="${yScale(p[yKey])}" r="3.6" fill="${color}" fill-opacity="0.8" />`;
           })
           .join("");
 
@@ -819,14 +924,21 @@
     let xTicks = "";
     for (let i = 0; i <= tickCount; i++) {
       const val = Math.round(minX + ((maxX - minX) * i) / tickCount);
-      xTicks += `<text x="${xScale(val)}" y="${H - 14}" text-anchor="middle" font-size="10" fill="#64748b">${val}</text>`;
+      xTicks += `<text x="${xScale(val)}" y="${H - 13}" text-anchor="middle" font-size="10" fill="var(--text-muted)">${val}</text>`;
     }
 
     host.innerHTML = `
       <svg viewBox="0 0 ${W} ${H}">
+        <defs>
+          <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="${color}" stop-opacity="0.22"/>
+            <stop offset="100%" stop-color="${color}" stop-opacity="0.01"/>
+          </linearGradient>
+        </defs>
         ${grid}
-        <line x1="${pad.left}" y1="${pad.top + ch}" x2="${W - pad.right}" y2="${pad.top + ch}" stroke="#cbd5e1" />
-        <polyline fill="none" stroke="${color}" stroke-width="2.2" points="${poly1}" />
+        <path d="${areaPath}" fill="url(#${gradId})" />
+        <line x1="${pad.left}" y1="${pad.top + ch}" x2="${W - pad.right}" y2="${pad.top + ch}" stroke="var(--chart-axis)" />
+        <polyline fill="none" stroke="${color}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" points="${poly1}" />
         ${extra}
         ${dots}
         ${xTicks}
@@ -950,12 +1062,6 @@
   $("#lightbox").addEventListener("click", (e) => {
     if (e.target.id === "lightbox") $("#lightbox").classList.add("hidden");
   });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") {
-      $("#lightbox").classList.add("hidden");
-      closeDrawer();
-    }
-  });
 
   // ------------------------------------------------------------------
   // TAB 2: RAW PDF DATABASE & UPLOAD MANAGER
@@ -1024,7 +1130,7 @@
             return `<div class="upload-report-item err"><strong>${esc(item.filename)}</strong>: ${esc(item.message)}</div>`;
           }
           const warnHtml = item.warnings?.length
-            ? `<div style="margin-top:4px;color:#b45309">${item.warnings.map(esc).join(" ")}</div>`
+            ? `<div style="margin-top:4px;color:var(--amber)">${item.warnings.map(esc).join(" ")}</div>`
             : "";
           return `
             <div class="upload-report-item ${item.warnings?.length ? "warn" : ""}">
@@ -1045,12 +1151,13 @@
         b.addEventListener("click", () => openDocumentDrawer(b.dataset.docId));
       });
 
+      showToast(`Uploaded ${res.uploaded} PDF(s) to raw database.`, "success");
       fileInput.value = "";
       setSelectedFiles([]);
       state.pdfPage = 1;
       await Promise.all([loadPdfList(), refreshStatus()]);
     } catch (err) {
-      showBanner(`Upload failed: ${err.message}`, "error");
+      showToast(`Upload failed: ${err.message}`, "error");
     } finally {
       btn.textContent = "Upload PDF(s)";
       btn.disabled = state.selectedUploadFiles.length === 0;
@@ -1063,7 +1170,7 @@
     pdfFilterTimer = setTimeout(() => {
       state.pdfPage = 1;
       loadPdfList();
-    }, 280);
+    }, 260);
   });
   ["#pdf-filter-year", "#pdf-filter-category", "#pdf-filter-status"].forEach((sel) => {
     $(sel).addEventListener("change", () => {
@@ -1136,7 +1243,7 @@
                 </td>
                 <td class="mono">${esc(item.year)}</td>
                 <td>
-                  <select class="select pdf-cat-select" data-doc-id="${esc(item.doc_id)}" style="padding:4px 6px;font-size:12px">
+                  <select class="select pdf-cat-select" data-doc-id="${esc(item.doc_id)}" style="padding:4px 7px;font-size:12px">
                     ${catOptions}
                   </select>
                 </td>
@@ -1165,9 +1272,9 @@
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ category: sel.value }),
               });
-              showBanner(`Updated category for ${sel.dataset.docId} to ${sel.value}.`, "success");
+              showToast(`Updated category to ${sel.value}`, "success");
             } catch (err) {
-              showBanner(err.message, "error");
+              showToast(err.message, "error");
             }
           });
         });
@@ -1177,10 +1284,10 @@
             if (!confirm(`Delete raw PDF "${docId}" from disk and database?`)) return;
             try {
               await apiJson(`/api/pdfs/${encodeURIComponent(docId)}`, { method: "DELETE" });
-              showBanner(`Deleted ${docId}. Rebuild the SVD index to remove it from search.`, "warn");
+              showToast(`Deleted ${docId}. Rebuild SVD index to sync search.`, "warn");
               await Promise.all([loadPdfList(), refreshStatus()]);
             } catch (err) {
-              showBanner(err.message, "error");
+              showToast(err.message, "error");
             }
           });
         });
@@ -1190,7 +1297,7 @@
       $("#pdf-prev-btn").disabled = data.page <= 1;
       $("#pdf-next-btn").disabled = data.page >= data.pages;
     } catch (err) {
-      showBanner(`Failed to load PDF list: ${err.message}`, "error");
+      showToast(`Failed to load PDF list: ${err.message}`, "error");
     }
   }
 
@@ -1200,6 +1307,7 @@
   async function loadSvdDiagnostics(k) {
     try {
       const d = await apiJson(`/api/diagnostics/svd?k=${k}`);
+      state.lastSvd = d;
       $("#svd-k-val").textContent = d.k;
       $("#svd-k-num").value = d.k;
       $("#svd-k-range").value = Math.min(parseInt($("#svd-k-range").max, 10), d.k);
@@ -1229,7 +1337,7 @@
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Orthogonality Verification</div>
-          <div class="kpi-value" style="font-size:14px">U: ${m.orthogonality_U}<br/>V: ${m.orthogonality_V}</div>
+          <div class="kpi-value" style="font-size:14px;line-height:1.4">U: ${m.orthogonality_U}<br/>V: ${m.orthogonality_V}</div>
           <div class="kpi-sub">||U<sup>T</sup>U - I||<sub>F</sub>, ||V<sup>T</sup>V - I||<sub>F</sub></div>
         </div>
       `;
@@ -1237,7 +1345,7 @@
       renderSimpleLineChart("#chart-svd-scree", d.curve, {
         xKey: "i",
         yKey: "sigma",
-        color: "#1d4ed8",
+        color: "#2563eb",
         kMarker: d.k,
         xLabel: "Index i",
         yLabel: "Singular value",
@@ -1245,7 +1353,7 @@
       renderSimpleLineChart("#chart-svd-energy", d.curve, {
         xKey: "i",
         yKey: "cumulative_energy",
-        color: "#0f766e",
+        color: "#0d9488",
         kMarker: d.k,
         xLabel: "Dimension k",
         yLabel: "Cumulative Energy (%)",
@@ -1260,13 +1368,13 @@
             <td class="mono">${c.singular_value.toFixed(2)}</td>
             <td class="mono">${c.energy_share_pct.toFixed(2)}%</td>
             <td>${c.positive_terms.map((t) => `<span class="token-pill">${esc(t.term)} <span class="token-idf">+${t.weight.toFixed(3)}</span></span>`).join(" ")}</td>
-            <td>${c.negative_terms.map((t) => `<span class="token-pill" style="background:#f1f5f9;color:#475569;border-color:#cbd5e1">${esc(t.term)} <span class="token-idf">${t.weight.toFixed(3)}</span></span>`).join(" ") || '<span class="card-sub">—</span>'}</td>
+            <td>${c.negative_terms.map((t) => `<span class="token-pill neg">${esc(t.term)} <span class="token-idf">${t.weight.toFixed(3)}</span></span>`).join(" ") || '<span class="card-sub">&mdash;</span>'}</td>
           </tr>
         `
         )
         .join("");
     } catch (err) {
-      showBanner(`SVD diagnostics failed: ${err.message}`, "error");
+      showToast(`SVD diagnostics failed: ${err.message}`, "error");
     }
   }
 
@@ -1330,9 +1438,10 @@
       state.lastEval = data;
       $("#eval-status-text").textContent = `Evaluated ${data.n_queries} queries across ${data.ks.length} k-values in ${data.elapsed_ms} ms.`;
       renderEvalResults(data);
+      showToast(`Evaluation complete (${data.n_queries} queries).`, "success");
     } catch (err) {
       $("#eval-status-text").textContent = "";
-      showBanner(`Evaluation failed: ${err.message}`, "error");
+      showToast(`Evaluation failed: ${err.message}`, "error");
     } finally {
       btn.disabled = false;
       btn.textContent = "Run Evaluation";
@@ -1372,16 +1481,15 @@
     renderSimpleLineChart("#chart-eval-map", data.sensitivity, {
       xKey: "k",
       yKey: "MAP",
-      color: "#1d4ed8",
+      color: "#2563eb",
       secondKey: "MRR",
-      secondColor: "#0f766e",
+      secondColor: "#0d9488",
       secondLabel: "LSI MRR",
       baselineY: vsm.map,
       xLabel: "Dimension k",
       yLabel: "LSI MAP",
     });
 
-    // Summary table
     const sumCols = Object.keys(data.summary[0] || {});
     $("#eval-summary-table thead").innerHTML = `<tr>${sumCols.map((c) => `<th>${esc(c)}</th>`).join("")}</tr>`;
     $("#eval-summary-table tbody").innerHTML = data.summary
@@ -1441,6 +1549,7 @@
       a.download = `${which === "sensitivity" ? "sensitivitas_k" : "metrik_ringkasan"}.${fmt}`;
       a.click();
       URL.revokeObjectURL(a.href);
+      showToast(`Exported ${which} (${fmt.toUpperCase()}).`, "success");
     });
   });
 
