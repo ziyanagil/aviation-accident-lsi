@@ -172,6 +172,16 @@ python batch_search.py \
 python batch_search.py --interactive --k 150 --top 5 --mode both --no-export
 ```
 
+### 4.4 Aplikasi Web Interaktif (`run_web.py`)
+
+Untuk menjelajahi hasil pencarian secara visual (perbandingan VSM vs SVD-LSI, grafik skor, proyeksi ruang laten 2D, gambar tersemat dari PDF, pratinjau PDF langsung), mengelola basis data PDF mentah (unggah/hapus/edit kategori & *rebuild* indeks), memeriksa diagnostik SVD, dan menjalankan laboratorium evaluasi:
+
+```bash
+python run_web.py --host 127.0.0.1 --port 8000
+```
+
+Lalu buka `http://127.0.0.1:8000` di browser.
+
 ---
 
 ## 5. Referensi Lengkap Opsi & Variabel Perintah
