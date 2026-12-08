@@ -4,3 +4,8 @@ matplotlib
 pypdf
 nltk
 pytest
+fastapi
+uvicorn
+python-multipart
+httpx
+pillow

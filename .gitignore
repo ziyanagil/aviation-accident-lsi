@@ -4,6 +4,8 @@ output/tables/*
 !output/tables/.gitkeep
 output/logs/*
 !output/logs/.gitkeep
+output/web_cache/
+data/processed/pdf_database.sqlite3*
 
 .venv/
 .pytest_cache/
